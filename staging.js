@@ -1570,6 +1570,134 @@
     }
   };
 
+  // ===== MODULE: OFFER CARD =====
+  // Course footer "Offer Card" (Footer | Course > Offer Card settings): a small card in the bottom-right corner.
+  // It waits for the cookie card to be answered, slides in after a short scroll, steps aside while the
+  // pricing or the footer is on screen, and stops after its End date. Closing it hides it on every page
+  // for 48 hours. It sets data-offer-card-state on the wrapper; CSS in the page_code_promo embed.
+  const OfferCardModule = {
+    CLOSED_KEY: 'ldk-offer-card-closed',
+    CLOSED_FOR: 48 * 60 * 60 * 1000,
+
+    init() {
+      const wrapper = utils.$('[data-offer-card]');
+      const card = wrapper && utils.$('.offer-card_component', wrapper);
+      if (!card) return;
+
+      const endText = wrapper.getAttribute('data-offer-card-end') || '';
+      const end = PromoModule.parseDate(endText, [23, 59]);
+      if (end && Date.now() >= end) return;
+
+      // A new offer (other end date or title) shows again even if the last one was closed
+      const title = utils.$('.offer-card_title', card);
+      this.offer = `${endText.trim()}|${title ? title.textContent.trim() : ''}`;
+      if (this.isClosed()) return;
+
+      this.wrapper = wrapper;
+      this.card = card;
+      this.end = end;
+      this.blocked = new Set();
+      this.closed = false;
+      this.seen = false;
+
+      // The cookie card is answered first; the offer comes after
+      const cookie = utils.$('.cookie-banner_component');
+      if (cookie && cookie.classList.contains('is-visible')) {
+        const watch = new MutationObserver(() => {
+          if (cookie.classList.contains('is-visible')) return;
+          watch.disconnect();
+          this.start();
+        });
+        watch.observe(cookie, { attributes: true, attributeFilter: ['class'] });
+      } else {
+        this.start();
+      }
+    },
+
+    start() {
+      const { wrapper, card } = this;
+
+      // Steps aside while the price cards or the footer are on screen, so it never covers them
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver(entries => {
+          entries.forEach(e => (e.isIntersecting ? this.blocked.add(e.target) : this.blocked.delete(e.target)));
+          this.update();
+        });
+        [document.getElementById('Pricing'), wrapper.closest('footer') || wrapper.parentElement]
+          .filter(Boolean)
+          .forEach(el => io.observe(el));
+      }
+
+      let ticking = false;
+      this.onScroll = () => {
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(() => { ticking = false; this.update(); });
+      };
+      window.addEventListener('scroll', this.onScroll, { passive: true });
+      window.addEventListener('resize', this.onScroll, { passive: true });
+      this.update();
+
+      // The offer ends while the page is open: the card goes away
+      if (this.end) {
+        const left = this.end - Date.now();
+        if (left < 2147483647) setTimeout(() => this.stop(), left);
+      }
+
+      const close = utils.$('[data-offer-card-close]', card);
+      if (close) close.addEventListener('click', () => this.dismiss());
+      card.addEventListener('keydown', e => {
+        if (e.key === 'Escape') this.dismiss();
+      });
+      utils.$$('a', card).forEach(a => a.addEventListener('click', () => this.track('select_promotion')));
+    },
+
+    update() {
+      if (this.closed) return;
+      const threshold = Math.min(400, window.innerHeight * 0.4);
+      const show = window.scrollY >= threshold && this.blocked.size === 0;
+      const state = show ? 'shown' : 'hidden';
+      if (this.wrapper.getAttribute('data-offer-card-state') === state) return;
+      // Focus inside a card that slides away goes back to the page
+      if (!show && this.card.contains(document.activeElement)) document.activeElement.blur();
+      this.wrapper.setAttribute('data-offer-card-state', state);
+      if (show && !this.seen) {
+        this.seen = true;
+        this.track('view_promotion');
+      }
+    },
+
+    stop() {
+      this.closed = true;
+      if (this.card.contains(document.activeElement)) document.activeElement.blur();
+      this.wrapper.setAttribute('data-offer-card-state', 'hidden');
+      window.removeEventListener('scroll', this.onScroll);
+      window.removeEventListener('resize', this.onScroll);
+    },
+
+    // Closed: hidden on every page for 48 hours
+    dismiss() {
+      this.stop();
+      try {
+        localStorage.setItem(this.CLOSED_KEY, JSON.stringify({ offer: this.offer, until: Date.now() + this.CLOSED_FOR }));
+      } catch (e) { /* private mode: closed for this page only */ }
+    },
+
+    isClosed() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(this.CLOSED_KEY) || 'null');
+        return !!saved && saved.offer === this.offer && saved.until > Date.now();
+      } catch (e) {
+        return false;
+      }
+    },
+
+    track(event) {
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({ event, promotion_id: this.offer, creative_name: 'offer_card' });
+    }
+  };
+
   // ===== INITIALIZATION =====
   const App = {
     init() {
@@ -1580,6 +1708,7 @@
       DialogModule.init();
       PromoModule.init();
       PromoBarModule.init();
+      OfferCardModule.init();
       MiscFeatures.init();
 
       // GSAP animations (run after other modules)
@@ -1600,6 +1729,7 @@
       dialog: DialogModule,
       promo: PromoModule,
       promoBar: PromoBarModule,
+      offerCard: OfferCardModule,
       misc: MiscFeatures
     },
 
