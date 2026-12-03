@@ -1599,23 +1599,19 @@
       this.blocked = new Set();
       this.closed = false;
       this.seen = false;
-
-      // The cookie card is answered first; the offer comes after
-      const cookie = utils.$('.cookie-banner_component');
-      if (cookie && cookie.classList.contains('is-visible')) {
-        const watch = new MutationObserver(() => {
-          if (cookie.classList.contains('is-visible')) return;
-          watch.disconnect();
-          this.start();
-        });
-        watch.observe(cookie, { attributes: true, attributeFilter: ['class'] });
-      } else {
-        this.start();
-      }
+      this.start();
     },
 
     start() {
       const { wrapper, card } = this;
+
+      // The cookie card goes first: the offer waits while it is open (it is shown by the consent
+      // module at the end of this file, after this runs, and can be reopened from "Cookie settings")
+      this.cookie = utils.$('.cookie-banner_component');
+      if (this.cookie) {
+        new MutationObserver(() => this.update())
+          .observe(this.cookie, { attributes: true, attributeFilter: ['class'] });
+      }
 
       // Steps aside while the price cards or the footer are on screen, so it never covers them
       if ('IntersectionObserver' in window) {
@@ -1636,7 +1632,8 @@
       };
       window.addEventListener('scroll', this.onScroll, { passive: true });
       window.addEventListener('resize', this.onScroll, { passive: true });
-      this.update();
+      // First check on the next frame, once the consent module has shown the cookie card
+      this.onScroll();
 
       // The offer ends while the page is open: the card goes away
       if (this.end) {
@@ -1655,7 +1652,8 @@
     update() {
       if (this.closed) return;
       const threshold = Math.min(400, window.innerHeight * 0.4);
-      const show = window.scrollY >= threshold && this.blocked.size === 0;
+      const cookieOpen = !!this.cookie && this.cookie.classList.contains('is-visible');
+      const show = !cookieOpen && window.scrollY >= threshold && this.blocked.size === 0;
       const state = show ? 'shown' : 'hidden';
       if (this.wrapper.getAttribute('data-offer-card-state') === state) return;
       // Focus inside a card that slides away goes back to the page
