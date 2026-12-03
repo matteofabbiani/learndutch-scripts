@@ -1520,7 +1520,9 @@
       const reveal = () => {
         wrapper.setAttribute('data-promo-bar-state', 'live');
         // The wrapper keeps the bar's height free at the end of the footer
-        const fit = () => wrapper.style.setProperty('--promo-bar-h', `${bar.offsetHeight}px`);
+        // Also on <html>, so the offer card can sit above the bar
+        const fit = () => [wrapper, document.documentElement]
+          .forEach(el => el.style.setProperty('--promo-bar-h', `${bar.offsetHeight}px`));
         fit();
         if ('ResizeObserver' in window) new ResizeObserver(fit).observe(bar);
         this.track('view_promotion', path);
@@ -1608,10 +1610,11 @@
       // The cookie card goes first: the offer waits while it is open (it is shown by the consent
       // module at the end of this file, after this runs, and can be reopened from "Cookie settings")
       this.cookie = utils.$('.cookie-banner_component');
-      if (this.cookie) {
-        new MutationObserver(() => this.update())
-          .observe(this.cookie, { attributes: true, attributeFilter: ['class'] });
-      }
+      // Also steps aside while the phone menu is open
+      this.menuButtons = utils.$$('.w-nav-button');
+      const watch = new MutationObserver(() => this.update());
+      [this.cookie, ...this.menuButtons].filter(Boolean)
+        .forEach(el => watch.observe(el, { attributes: true, attributeFilter: ['class'] }));
 
       // Steps aside while the price cards or the footer are on screen, so it never covers them
       if ('IntersectionObserver' in window) {
@@ -1653,7 +1656,10 @@
       if (this.closed) return;
       const threshold = Math.min(400, window.innerHeight * 0.4);
       const cookieOpen = !!this.cookie && this.cookie.classList.contains('is-visible');
-      const show = !cookieOpen && window.scrollY >= threshold && this.blocked.size === 0;
+      const menuOpen = this.menuButtons.some(b => b.classList.contains('w--open'));
+      // Very short screens (phone on its side): the card would cover half of it
+      const roomy = window.innerHeight >= 480;
+      const show = !cookieOpen && !menuOpen && roomy && window.scrollY >= threshold && this.blocked.size === 0;
       const state = show ? 'shown' : 'hidden';
       if (this.wrapper.getAttribute('data-offer-card-state') === state) return;
       // Focus inside a card that slides away goes back to the page
